@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>iframe 연동 테스트</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      margin: 0;
+      padding: 16px;
+      background: #f5f5f7;
+    }
+    h1 { font-size: 18px; margin: 0 0 4px; }
+    .desc { color: #666; font-size: 13px; margin: 0 0 16px; }
+    .controls {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    button {
+      padding: 10px 16px;
+      font-size: 14px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      background: #AA50FF;
+      color: white;
+    }
+    button.secondary { background: #555; }
+    button:active { opacity: 0.8; }
+    .log {
+      font-family: ui-monospace, Menlo, monospace;
+      font-size: 12px;
+      background: #1e1e1e;
+      color: #d4d4d4;
+      padding: 10px 12px;
+      border-radius: 8px;
+      min-height: 60px;
+      max-height: 160px;
+      overflow: auto;
+      white-space: pre-wrap;
+      margin-bottom: 12px;
+    }
+    .log .ok { color: #6dd36d; }
+    .log .err { color: #ff6b6b; }
+    .log .info { color: #6db5ff; }
+    .frame-wrap {
+      border: 2px dashed #bbb;
+      border-radius: 8px;
+      background: white;
+      overflow: hidden;
+    }
+    .frame-wrap .label {
+      font-size: 12px;
+      color: #888;
+      padding: 6px 10px;
+      border-bottom: 1px solid #eee;
+    }
+    iframe {
+      width: 100%;
+      height: 640px;
+      border: none;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <h1>다이렉트몰(부모) → 모비(iframe) 연동 테스트</h1>
+  <p class="desc">
+    아래 "iframe으로 띄우기"를 누르면 부모 페이지(이 파일) 안에 모비 페이지를 iframe으로 끼워 넣습니다.<br>
+    개발자도구(F12) → Console 탭을 열어두고 테스트하세요. X-Frame-Options 차단·CORS·스토리지 오류가 콘솔에 찍힙니다.
+  </p>
+
+  <div class="controls">
+    <button onclick="loadIframe()">iframe으로 띄우기</button>
+    <button class="secondary" onclick="openNewTab()">비교: 새 탭으로 열기</button>
+    <button class="secondary" onclick="clearFrame()">초기화</button>
+  </div>
+
+  <div class="log" id="log"></div>
+
+  <div class="frame-wrap">
+    <div class="label">iframe 영역 (부모 = 이 페이지)</div>
+    <iframe id="target"></iframe>
+  </div>
+
+  <script>
+    const TARGET_URL = 'https://15.165.219.246.nip.io/main';
+    const logEl = document.getElementById('log');
+    const iframe = document.getElementById('target');
+
+    function log(msg, cls) {
+      const line = document.createElement('div');
+      if (cls) line.className = cls;
+      line.textContent = msg;
+      logEl.appendChild(line);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function loadIframe() {
+      log('[' + ts() + '] iframe src 설정: ' + TARGET_URL, 'info');
+      iframe.src = TARGET_URL;
+    }
+
+    function openNewTab() {
+      log('[' + ts() + '] 새 탭으로 열기 (부모 = 모비 자기 자신)', 'info');
+      window.open(TARGET_URL, '_blank', 'noopener');
+    }
+
+    function clearFrame() {
+      iframe.src = 'about:blank';
+      logEl.innerHTML = '';
+    }
+
+    function ts() {
+      const d = new Date();
+      return d.toLocaleTimeString('ko-KR', { hour12: false }) +
+        '.' + String(d.getMilliseconds()).padStart(3, '0');
+    }
+
+    iframe.addEventListener('load', () => {
+      log('[' + ts() + '] iframe load 이벤트 발생', 'ok');
+      // X-Frame-Options/CSP 로 차단되면 load 는 떠도 내용은 비어있을 수 있음.
+      try {
+        // cross-origin 이면 contentDocument 접근 시 에러 → 정상적으로 다른 출처 로드된 것
+        const doc = iframe.contentDocument;
+        if (doc === null) {
+          log('  ↳ contentDocument = null (cross-origin 정상 또는 차단). 화면이 비어있으면 X-Frame-Options 차단 가능성.', 'info');
+        } else {
+          log('  ↳ contentDocument 접근 가능 (same-origin 이거나 about:blank)', 'info');
+        }
+      } catch (e) {
+        log('  ↳ contentDocument 접근 차단됨 (cross-origin 정상 로드): ' + e.message, 'ok');
+      }
+    });
+
+    // 부모(다이렉트몰 흉내)가 모비 iframe 으로부터 결제완료 신호(postMessage)를 받아 처리
+    window.addEventListener('message', (e) => {
+      log('[' + ts() + '] postMessage 수신 from ' + e.origin + ': ' + JSON.stringify(e.data), 'ok');
+      // 실제 구현에서는 e.origin 을 모비 도메인으로 검증해야 함 (여기선 테스트라 생략)
+      if (e.data && e.data.type === 'mobi-payment-complete' && e.data.url) {
+        log('  ↳ 결제완료 신호 수신 → iframe 을 완료 페이지로 이동: ' + e.data.url, 'ok');
+        iframe.src = e.data.url;   // 부모가 자기 iframe 을 이동시키는 건 허용됨
+      }
+    });
+
+    log('준비됨. 콘솔(F12)을 열고 "iframe으로 띄우기"를 눌러보세요.', 'info');
+  </script>
+</body>
+</html>
